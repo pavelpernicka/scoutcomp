@@ -13,3 +13,6 @@ unidecode
 python-multipart
 playwright
 pywebpush==2.3.0
+Pillow==13.0.0
+rcssmin==1.3.0
+rjsmin==1.3.0

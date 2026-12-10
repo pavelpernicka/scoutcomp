@@ -1867,6 +1867,7 @@ def render_document(
     base_css: str = "",
     tokens: dict[str, Any] | None = None,
     site_runtime: bool = False,
+    separate_styles: bool = False,
 ) -> str:
     for layer in (css, base_css):
         validate_render_css(layer)
@@ -1934,12 +1935,17 @@ def render_document(
         '<link rel="stylesheet" href="/site-runtime.css"><script src="/site-runtime.js" defer></script>'
         if site_runtime else ""
     )
+    layers = [BUILDER_LAYOUT_CSS, root_css, base_css, css]
+    styles = (
+        "".join(f"<style>{layer}</style>" for layer in layers if layer)
+        if separate_styles else f"<style>{''.join(layers)}</style>"
+    )
     return (
         "<!doctype html><html lang=\"cs\"><head><meta charset=\"utf-8\">"
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
         f"<title>{escape(title)}</title>"
         f'<meta name="description" content="{escape(description, quote=True)}">'
-        f"{robots}{canonical}{social_meta}{favicon_link}<style>{BUILDER_LAYOUT_CSS}{root_css}{base_css}{css}</style>"
+        f"{robots}{canonical}{social_meta}{favicon_link}{styles}"
         f'{runtime_assets}</head>'
         f"<body>{body}</body></html>"
     )

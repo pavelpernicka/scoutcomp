@@ -265,12 +265,36 @@ for example `https://www.example.cz:8443`, although port 443 is recommended.
 
 ### Capacity and scaling
 
+- Public page publication/regeneration prepares delivery files under
+  `SCOUTCOMP_WEB_MEDIA_DIR/.public`, on the shared persistent media volume.
+  Large CSS layers become minified, content-addressed stylesheets; raster images
+  (including embedded base64 images and CSS backgrounds) receive WebP variants
+  up to 1920 pixels wide. Originals and editable projects remain unchanged.
+  Animated images, external images and unsupported/oversized inputs are retained.
+  The image decoder is bounded to 16 MiB compressed and 40 megapixels per input.
+  Browsers select responsive image variants; later images use lazy loading unless
+  the author explicitly requests eager/high-priority loading. Lightboxes retain
+  access to originals. Text whitespace, including `pre`/`code`, is preserved.
+- After deploying this optimization for the first time, run **Regenerate public
+  pages** in Web administration (`POST /api/web/pages/regenerate-public`). Existing
+  publication snapshots are intentionally not rewritten on visitor requests.
+  New publications and dependency rebuilds use the optimized output automatically.
+  This delivery build covers CMS page artifacts; dynamically rendered article and
+  event details retain their existing rendering path. Runtime JS/CSS minification,
+  conditional requests and textual gzip also apply to those routes.
+- Back up and share `.public` along with uploaded media between API and site
+  processes. Do not remove individual delivery files from a running deployment:
+  published HTML and cached CSS reference them. Full regeneration repairs missing
+  image variants from their originals. Superseded/failed-build assets are retained;
+  automatic garbage collection is not yet implemented. Shared assets are immutable
+  and cached for a year; upload derivatives revalidate the original publication
+  permission and upload identity before serving or returning 304.
 - The included SQLite setup is intended for a small, single-node installation.
   Connections use WAL, foreign-key enforcement and a 30-second busy timeout so
   short publication/write bursts do not unnecessarily block public reads.
   Public HTML is served from pre-rendered publication artifacts and is always
   revalidated, so a publish is visible on the next request. The sample nginx
-  proxy cache is limited to media and immutable theme assets; it locks cache
+  proxy cache is limited to media, immutable theme assets and shared delivery files; it locks cache
   fills and can serve those files stale during upstream failures without ever
   delaying a newly published page, post, menu or calendar document.
 - For sustained traffic or multiple application replicas, use PostgreSQL,

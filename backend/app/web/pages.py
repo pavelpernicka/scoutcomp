@@ -546,6 +546,7 @@ def _render_publication_artifacts(
     time renderer. The upper bound protects publication from malformed data.
     """
     from ..site_app import _render_revision
+    from .delivery import PublicDocumentOptimizer
 
     dependencies: set[str] = set()
     default = _render_revision(
@@ -583,9 +584,12 @@ def _render_publication_artifacts(
                 db, page, revision, query={"month": month}, use_artifact=False,
                 dependency_sink=dependencies,
             )
+    optimizer = PublicDocumentOptimizer(db, dependency_sink=dependencies)
     return {
-        WebPageRevision.rendered_html: default,
-        WebPageRevision.rendered_variants: variants,
+        WebPageRevision.rendered_html: optimizer.document(default),
+        WebPageRevision.rendered_variants: {
+            key: optimizer.document(document) for key, document in variants.items()
+        },
         WebPageRevision.rendered_at: datetime.now(timezone.utc),
         WebPageRevision.render_dependencies: sorted(dependencies),
     }

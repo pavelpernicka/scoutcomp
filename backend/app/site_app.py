@@ -14,6 +14,7 @@ links remain fully functional without JavaScript and no login is required.
 """
 from __future__ import annotations
 
+import hashlib
 import re
 from datetime import datetime
 from html import escape
@@ -22,6 +23,9 @@ from urllib.parse import quote, urlparse
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
+from starlette.middleware.gzip import GZipMiddleware
+from rcssmin import cssmin
+from rjsmin import jsmin
 from sqlalchemy import text
 from sqlalchemy.orm import Session, defer, load_only
 
@@ -63,7 +67,20 @@ from .web.site_identity import DEFAULT_TITLE_PATTERN, format_document_title, pub
 
 register_all_modules()
 
+
+class PublicGZipMiddleware(GZipMiddleware):
+    async def __call__(self, scope, receive, send):
+        path = scope.get("path", "")
+        # Starlette's default also compresses JPEG/WebP/WOFF. These routes
+        # already contain compressed bytes; retain FileResponse streaming.
+        if path.startswith(("/media/", "/theme-assets/", "/site-assets/")) and not path.endswith((".css", ".svg")):
+            await self.app(scope, receive, send)
+        else:
+            await super().__call__(scope, receive, send)
+
+
 app = FastAPI(title="ScoutComp Public Site", docs_url=None, redoc_url=None, openapi_url=None)
+app.add_middleware(PublicGZipMiddleware, minimum_size=1024, compresslevel=5)
 
 _SITE_RUNTIME_CSS = r'''
 .sc-detail-lightbox-target{cursor:zoom-in}
@@ -140,7 +157,7 @@ _SITE_RUNTIME_JS = r'''(() => {
   };
 
   const openImageLightbox = (image, trigger = image) => {
-    const source = image.currentSrc || image.src;
+    const source = image.dataset.scOriginalSrc || image.currentSrc || image.src;
     if (!source) return;
     const dialog = ensureImageLightbox();
     const description = (image.alt || image.title || "").trim();
@@ -392,25 +409,38 @@ _SITE_RUNTIME_JS = r'''(() => {
 })();'''
 
 
-@app.get("/site-runtime.js", include_in_schema=False)
-def site_runtime() -> Response:
-    return Response(
-        _SITE_RUNTIME_JS,
-        media_type="application/javascript",
-        headers={"Cache-Control": "public, max-age=0, must-revalidate", "X-Content-Type-Options": "nosniff"},
+_SITE_RUNTIME_JS_MIN = jsmin(_SITE_RUNTIME_JS)
+_SITE_RUNTIME_CSS_MIN = cssmin(_SITE_RUNTIME_CSS)
+
+
+def _etag_matches(request: Request, etag: str) -> bool:
+    # GET uses weak comparison, including comma-separated validator lists.
+    expected = etag.removeprefix("W/")
+    return any(
+        value.strip() == "*" or value.strip().removeprefix("W/") == expected
+        for value in request.headers.get("if-none-match", "").split(",")
     )
+
+
+def _runtime_response(content: str, media_type: str, request: Request | None) -> Response:
+    etag = f'W/"{hashlib.sha256(content.encode()).hexdigest()}"'
+    headers = {
+        "Cache-Control": "public, max-age=0, must-revalidate",
+        "X-Content-Type-Options": "nosniff", "ETag": etag,
+    }
+    if request and _etag_matches(request, etag):
+        return Response(status_code=304, headers=headers)
+    return Response(content, media_type=media_type, headers=headers)
+
+
+@app.get("/site-runtime.js", include_in_schema=False)
+def site_runtime(request: Request) -> Response:
+    return _runtime_response(_SITE_RUNTIME_JS_MIN, "application/javascript", request)
 
 
 @app.get("/site-runtime.css", include_in_schema=False)
-def site_runtime_styles() -> Response:
-    return Response(
-        _SITE_RUNTIME_CSS,
-        media_type="text/css",
-        headers={
-            "Cache-Control": "public, max-age=0, must-revalidate",
-            "X-Content-Type-Options": "nosniff",
-        },
-    )
+def site_runtime_styles(request: Request) -> Response:
+    return _runtime_response(_SITE_RUNTIME_CSS_MIN, "text/css", request)
 
 
 @app.middleware("http")
@@ -1003,6 +1033,7 @@ def _render_revision(
         base_css=base_css,
         tokens=tokens,
         site_runtime=True,
+        separate_styles=True,
     )
 
 
@@ -1226,6 +1257,36 @@ def site_theme_asset(theme_version_id: int, asset_path: str):
         )
     finally:
         session.close()
+
+
+@app.get("/site-assets/{scope}/{name}", include_in_schema=False)
+def site_delivery_asset(scope: str, name: str, request: Request):
+    from .web.delivery import asset_path, media_scope
+
+    path = asset_path(scope, name)
+    if path is None or not path.is_file():
+        raise HTTPException(404, "Asset not found")
+    if scope.startswith("media-"):
+        session = SessionLocal()
+        try:
+            media_id = int(scope.split("-")[1])
+            record = session.query(WebMedia.id, WebMedia.path, WebMedia.is_public).filter_by(id=media_id).one_or_none()
+            if not record or scope != media_scope(record) or (not record.is_public and not _media_is_published(session, media_id)):
+                raise HTTPException(404, "Asset not found")
+        finally:
+            session.close()
+    headers = {
+        "Cache-Control": "public, max-age=31536000, immutable",
+        "X-Content-Type-Options": "nosniff",
+        "ETag": f'W/"{name.split(".")[0]}"',
+    }
+    if scope.startswith("media-"):
+        # A media publication can be withdrawn independently of its bytes.
+        headers["Cache-Control"] = "no-cache, max-age=0, must-revalidate"
+        headers["X-Accel-Expires"] = "0"
+    if _etag_matches(request, headers["ETag"]):
+        return Response(status_code=304, headers=headers)
+    return FileResponse(path, headers=headers)
 
 
 @app.get("/{slug}", response_class=HTMLResponse)

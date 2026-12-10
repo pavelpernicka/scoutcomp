@@ -21,6 +21,7 @@ map $uri $scoutcomp_public_cache_bypass {
     default 1;
     ~^/theme-assets/[0-9]+/ 0;
     ~^/media/[0-9]+/file$ 0;
+    ~^/site-assets/shared/ 0;
 }
 
 limit_req_zone $binary_remote_addr zone=scoutcomp_public_rate:10m rate=30r/s;
