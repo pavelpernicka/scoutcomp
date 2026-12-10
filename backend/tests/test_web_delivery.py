@@ -190,6 +190,9 @@ def test_styles_externalized_deduplicated_and_relative_urls_preserved(db_session
 
 def test_media_variants_keep_authorization_and_original_unchanged(db_session, tmp_path, monkeypatch):
     import app.site_app as site_module
+    import mimetypes
+    # Production's minimal Python image need not provide /etc/mime.types.
+    monkeypatch.setattr(mimetypes, "guess_type", lambda *args, **kwargs: (None, None))
     content = png(800, 600)
     (tmp_path / "image.png").write_bytes(content)
     record = WebMedia(filename="image.png", path="image.png", mime="image/png", size=len(content), is_public=False)

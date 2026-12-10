@@ -1286,7 +1286,13 @@ def site_delivery_asset(scope: str, name: str, request: Request):
         headers["X-Accel-Expires"] = "0"
     if _etag_matches(request, headers["ETag"]):
         return Response(status_code=304, headers=headers)
-    return FileResponse(path, headers=headers)
+    # Minimal Python images may not have an OS MIME database for WebP.
+    # The validated asset extension is authoritative and portable.
+    media_type = {
+        ".css": "text/css", ".webp": "image/webp", ".png": "image/png",
+        ".jpg": "image/jpeg", ".gif": "image/gif",
+    }[path.suffix]
+    return FileResponse(path, media_type=media_type, headers=headers)
 
 
 @app.get("/{slug}", response_class=HTMLResponse)
